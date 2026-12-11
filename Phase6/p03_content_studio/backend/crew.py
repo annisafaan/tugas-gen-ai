@@ -23,7 +23,11 @@ def build_crew(brief: ContentBrief, model: str = "qwen2.5:3b") -> Crew:
     llm = LLM(
         model=llm_model,
         base_url=os.environ.get("OLLAMA_URL", "http://localhost:11434"),
-        temperature=0.7,
+        temperature=0.4,
+        frequency_penalty=0.6,
+        presence_penalty=0.4,
+        max_tokens=800,
+        extra_body={"options": {"num_ctx": 8192, "repeat_penalty": 1.15}},
     )
 
     # ── Tools ─────────────────────────────────────────────────────────────────
@@ -34,134 +38,86 @@ def build_crew(brief: ContentBrief, model: str = "qwen2.5:3b") -> Crew:
     # ── Agents ────────────────────────────────────────────────────────────────
     researcher = Agent(
         role="Senior Content Researcher",
-        goal=f"Research '{brief.topic}' thoroughly for a {brief.audience} audience and produce a structured research brief.",
-        backstory="""You are a meticulous researcher with a talent for finding the most relevant
-facts, statistics, and insights. You understand what different audiences care about and
-tailor your research brief accordingly. You always cite specific data points.""",
+        goal=f"Produce a concise research brief on '{brief.topic}' for {brief.audience}.",
+        backstory="You are a concise researcher who extracts key facts, concepts, and a clear outline without unnecessary fluff.",
         llm=llm,
         tools=[research_tool],
         verbose=False,
         allow_delegation=False,
-        max_iter=4,
+        max_iter=2,
     )
 
     writer = Agent(
         role="Expert Content Writer",
-        goal=f"Write a {brief.target_words}-word {brief.tone} article about '{brief.topic}' for {brief.audience}.",
-        backstory="""You are an experienced technical and content writer who transforms research
-into compelling, well-structured articles. You write in active voice, use concrete examples,
-and structure content with clear headings and logical flow. You always hit word count targets.""",
+        goal=f"Write a clear {brief.target_words}-word {brief.tone} article about '{brief.topic}' for {brief.audience}.",
+        backstory="You are an experienced technical writer who writes clear, well-structured markdown articles directly to the point.",
         llm=llm,
-        tools=[word_count_tool],
+        tools=[],
         verbose=False,
         allow_delegation=False,
-        max_iter=5,
+        max_iter=2,
     )
 
     editor = Agent(
         role="Senior Content Editor",
-        goal="Edit the article for clarity, accuracy, flow, and audience fit. Produce a polished final draft.",
-        backstory="""You are a sharp editor who improves content without losing the author's voice.
-You fix logical gaps, improve transitions, eliminate redundancy, and ensure every paragraph
-earns its place. You flag factual claims that need verification.""",
+        goal="Polish the article for clarity, flow, and conciseness.",
+        backstory="You are a sharp editor who tightens prose, fixes flow, and removes repetition while preserving the core article.",
         llm=llm,
-        tools=[word_count_tool],
+        tools=[],
         verbose=False,
         allow_delegation=False,
-        max_iter=4,
+        max_iter=2,
     )
 
     seo_specialist = Agent(
         role="SEO Content Specialist",
-        goal=f"Optimise the article for search engines targeting the keyword '{brief.primary_keyword}'.",
-        backstory="""You are an SEO specialist who improves content discoverability without
-compromising readability. You optimise title tags, add keyword variations, improve heading
-structure, and add internal linking suggestions. You never keyword-stuff.""",
+        goal=f"Optimise the article for the keyword '{brief.primary_keyword}' and append a short SEO summary.",
+        backstory="You are an SEO specialist who naturally integrates keywords, adds a meta description, and keeps articles clean and readable.",
         llm=llm,
-        tools=[seo_tool, word_count_tool],
+        tools=[],
         verbose=False,
         allow_delegation=False,
-        max_iter=4,
+        max_iter=2,
     )
 
     # ── Tasks ─────────────────────────────────────────────────────────────────
     research_task = Task(
-        description=f"""Research the topic: "{brief.topic}"
-Target audience: {brief.audience}
-Primary keyword: {brief.primary_keyword}
-
-Use the Research Topic Summariser tool, then expand on its output with your own analysis.
-Produce a structured research brief including:
-1. Core concepts and definitions the audience needs to understand
-2. Key facts and statistics (with sources where possible)
-3. Common misconceptions to address
-4. Practical angles most relevant to {brief.audience}
-5. Recommended article structure (outline with H2 sections)""",
-        expected_output="""A comprehensive research brief in markdown format with:
-- Executive summary (3 sentences)
-- Core concepts section
-- Statistics and data points
-- Recommended article outline with 4-6 H2 sections
-- Notes on audience expectations""",
+        description=f"""Research the topic: "{brief.topic}" for {brief.audience} (keyword: {brief.primary_keyword}).
+Use the Research Topic Summariser tool once, then write a brief markdown summary covering:
+1. Executive summary (2 sentences)
+2. 3 key facts or concepts
+3. Short outline with 3 H2 sections""",
+        expected_output="A concise markdown research brief under 250 words.",
         agent=researcher,
     )
 
     writing_task = Task(
-        description=f"""Write a complete article based on the research brief provided.
+        description=f"""Write a {brief.tone} markdown article based on the research brief.
 Topic: {brief.topic}
 Audience: {brief.audience}
-Tone: {brief.tone}
-Target word count: {brief.target_words} words (+/- 10%)
+Target word count: {brief.target_words} words
 Primary keyword: {brief.primary_keyword}
 
-Requirements:
-- Use the research brief's recommended outline
-- Write in {brief.tone} tone throughout
-- Include a compelling H1 title and introduction that hooks the reader
-- Use H2 and H3 headings to structure content
-- Include at least 2 practical examples or case studies
-- End with a clear conclusion and call to action
-- Use the Word and Readability Analyser tool to verify word count before submitting""",
-        expected_output=f"A complete, well-structured article of {brief.target_words} words in markdown format.",
+Include an H1 title, short introduction, 3 H2 sections with practical examples, and a brief conclusion.""",
+        expected_output=f"A complete, well-structured markdown article around {brief.target_words} words.",
         agent=writer,
         context=[research_task],
     )
 
     editing_task = Task(
-        description="""Edit the article for publication quality.
-Review and improve:
-1. Opening hook - does it immediately engage the target audience?
-2. Logical flow - does each section lead naturally to the next?
-3. Clarity - remove jargon, simplify complex sentences where possible
-4. Accuracy - flag any claims that seem unsupported
-5. Conciseness - cut any padding or repetition
-6. Consistency - uniform terminology and formatting throughout
-
-Use the Word and Readability Analyser tool to verify readability metrics.
-Preserve the author's voice - improve, don't rewrite.""",
-        expected_output="""The polished, edited article in markdown format plus a short editor's note
-(3-5 bullet points) summarising the key changes made.""",
+        description="""Edit the article for clarity, logical flow, and conciseness.
+Remove any repetitive phrasing and ensure clean markdown formatting.""",
+        expected_output="The polished article in markdown format.",
         agent=editor,
         context=[writing_task],
     )
 
     seo_task = Task(
-        description=f"""Optimise the edited article for SEO.
-Primary keyword: "{brief.primary_keyword}"
-
-Tasks:
-1. Run the SEO Keyword Analyser tool on the article
-2. Optimise the H1 title to include the primary keyword naturally
-3. Ensure the primary keyword appears in the first 100 words
-4. Add 2-3 semantic keyword variations throughout (do not keyword-stuff)
-5. Suggest a meta description (150-160 characters) that includes the keyword
-6. Add a "Key Takeaways" section at the top if not already present
-7. Ensure all H2 headings are descriptive and scannable
-8. Add a final SEO report showing score and remaining recommendations""",
-        expected_output="""The SEO-optimised article in markdown format, followed by:
-- Suggested meta description
-- SEO analysis report from the tool
-- List of any remaining improvement suggestions""",
+        description=f"""Optimise the edited article for the primary keyword "{brief.primary_keyword}".
+1. Ensure the H1 title and opening paragraph include "{brief.primary_keyword}".
+2. Add 2 natural semantic keyword variations in the subheadings or body.
+3. Append a 1-sentence Meta Description and a brief 3-line SEO Summary at the very end.""",
+        expected_output="The final SEO-optimised markdown article followed by a Meta Description and short SEO Summary.",
         agent=seo_specialist,
         context=[editing_task],
     )
